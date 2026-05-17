@@ -1,0 +1,4 @@
+.ai-dev
+node_modules
+dist
+.claude
