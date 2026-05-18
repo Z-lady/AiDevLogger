@@ -4,6 +4,7 @@ import type { NormalizedClaudeEvent } from "../adapters/claude/normalizeEvent.js
 import { appendJsonLine, ensureDir, pathExists, readJsonIfExists } from "../utils/json.js";
 import { rebuildChat } from "./chat.js";
 import { sessionDir } from "./project.js";
+import { readTranscriptTurns, replaceTurnsFromTranscript } from "./transcript.js";
 import type { SessionMeta, StoredToolEvent, StoredTraceEvent } from "./types.js";
 
 function nowIso(): string {
@@ -105,6 +106,7 @@ export async function recordClaudeEvent(event: NormalizedClaudeEvent, raw: unkno
 
   if (event.eventName === "UserPromptSubmit" && event.userText) {
     await writeTurn(dir, "user", event.userText);
+    await rebuildChat(dir);
   }
 
   if (event.eventName === "PostToolUse") {
@@ -117,19 +119,26 @@ export async function recordClaudeEvent(event: NormalizedClaudeEvent, raw: unkno
     await appendJsonLine(path.join(dir, "tools.jsonl"), tool);
   }
 
-  if (event.eventName === "Stop") {
-    await writeTurn(
-      dir,
-      "assistant",
-      event.assistantText ??
-        "_Assistant response was not included in the Claude Code Stop hook payload._",
-    );
+  if (event.eventName === "Stop" || event.eventName === "SessionEnd") {
+    const importedFromTranscript = event.transcriptPath
+      ? await replaceTurnsFromTranscript(dir, await readTranscriptTurns(event.transcriptPath))
+      : false;
+
+    if (event.eventName === "Stop" && !importedFromTranscript) {
+      await writeTurn(
+        dir,
+        "assistant",
+        event.assistantText ??
+          "_Assistant response was not included in the Claude Code hook payload._",
+      );
+    }
+
     await rebuildChat(dir);
   }
 
   await upsertMeta(dir, event, event.eventName === "SessionEnd" ? nowIso() : undefined);
 
-  if (event.eventName === "SessionStart" || event.eventName === "SessionEnd") {
+  if (event.eventName === "SessionStart") {
     await rebuildChat(dir);
   }
 }
@@ -141,4 +150,3 @@ export async function logInternalError(projectRoot: string, error: unknown): Pro
     message,
   });
 }
-

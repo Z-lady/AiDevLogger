@@ -11,6 +11,18 @@ export interface SettingsChangeResult {
   events: string[];
 }
 
+function quoteForCommand(value: string): string {
+  return `"${value.replace(/"/g, '\\"')}"`;
+}
+
+function hookCommandForScope(scope: ClaudeSettingsScope, cwd: string): string {
+  if (scope === "user") {
+    return "ai-dev-logger hook claude";
+  }
+
+  return `node ${quoteForCommand(path.join(path.resolve(cwd), "dist", "cli.js"))} hook claude`;
+}
+
 export async function enableClaudeHooks(
   scope: ClaudeSettingsScope,
   cwd: string,
@@ -18,7 +30,10 @@ export async function enableClaudeHooks(
   const filePath = claudeSettingsPath(scope, cwd);
   await ensureDir(path.dirname(filePath));
   const before = await readJsonObject(filePath);
-  const { settings, enabledEvents } = addLoggerHooks(structuredClone(before));
+  const { settings, enabledEvents } = addLoggerHooks(
+    structuredClone(before),
+    hookCommandForScope(scope, cwd),
+  );
   const changed = JSON.stringify(before) !== JSON.stringify(settings);
 
   if (changed) {

@@ -11,8 +11,8 @@ async function readMeta(sessionPath: string): Promise<SessionMeta | undefined> {
 }
 
 function turnHeading(kind: string, number: string): string {
-  const label = kind === "user" ? "User" : "Assistant";
-  return `## Turn ${Number(number)} - ${label}`;
+  const label = kind === "user" ? "Question" : "Answer";
+  return `## ${label} ${Number(number)}`;
 }
 
 export async function rebuildChat(sessionPath: string): Promise<void> {
@@ -35,7 +35,7 @@ export async function rebuildChat(sessionPath: string): Promise<void> {
     });
 
   const lines = [
-    "# AI Dev Chat",
+    "# AI Dev Logger Conversation",
     "",
     "Provider: Claude Code",
     `Session: ${meta?.id ?? path.basename(sessionPath)}`,
@@ -50,4 +50,3 @@ export async function rebuildChat(sessionPath: string): Promise<void> {
 
   await fs.writeFile(path.join(sessionPath, "chat.md"), `${lines.join("\n").trimEnd()}\n`, "utf8");
 }
-

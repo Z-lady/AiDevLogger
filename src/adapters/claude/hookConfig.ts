@@ -1,4 +1,5 @@
 export const LOGGER_HOOK_COMMAND = "ai-dev-logger hook claude";
+export const LOGGER_HOOK_MARKER = "hook claude";
 export const CLAUDE_HOOK_EVENTS = [
   "SessionStart",
   "UserPromptSubmit",
@@ -15,7 +16,7 @@ function isObject(value: unknown): value is JsonObject {
 
 export function containsLoggerHook(value: unknown): boolean {
   if (typeof value === "string") {
-    return value.includes(LOGGER_HOOK_COMMAND);
+    return value.includes(LOGGER_HOOK_COMMAND) || value.includes(LOGGER_HOOK_MARKER);
   }
 
   if (Array.isArray(value)) {
@@ -29,18 +30,42 @@ export function containsLoggerHook(value: unknown): boolean {
   return false;
 }
 
-function loggerHookGroup(): JsonObject {
+function loggerHookGroup(command: string): JsonObject {
   return {
     hooks: [
       {
         type: "command",
-        command: LOGGER_HOOK_COMMAND,
+        command,
       },
     ],
   };
 }
 
-export function addLoggerHooks(settings: JsonObject): { settings: JsonObject; enabledEvents: string[] } {
+function normalizeLoggerHookCommand(value: unknown, command: string): void {
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      normalizeLoggerHookCommand(item, command);
+    }
+    return;
+  }
+
+  if (!isObject(value)) {
+    return;
+  }
+
+  if (typeof value.command === "string" && containsLoggerHook(value.command)) {
+    value.command = command;
+  }
+
+  for (const item of Object.values(value)) {
+    normalizeLoggerHookCommand(item, command);
+  }
+}
+
+export function addLoggerHooks(
+  settings: JsonObject,
+  command = LOGGER_HOOK_COMMAND,
+): { settings: JsonObject; enabledEvents: string[] } {
   const hooks = isObject(settings.hooks) ? settings.hooks : {};
   settings.hooks = hooks;
 
@@ -49,7 +74,9 @@ export function addLoggerHooks(settings: JsonObject): { settings: JsonObject; en
   for (const event of CLAUDE_HOOK_EVENTS) {
     const existing = Array.isArray(hooks[event]) ? hooks[event] : [];
     if (!existing.some((entry) => containsLoggerHook(entry))) {
-      existing.push(loggerHookGroup());
+      existing.push(loggerHookGroup(command));
+    } else {
+      normalizeLoggerHookCommand(existing, command);
     }
     hooks[event] = existing;
     enabledEvents.push(event);
@@ -113,4 +140,3 @@ export function removeLoggerHooks(settings: JsonObject): {
 
   return { settings, disabledEvents };
 }
-

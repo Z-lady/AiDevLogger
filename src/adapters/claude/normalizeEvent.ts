@@ -2,6 +2,7 @@ export interface NormalizedClaudeEvent {
   eventName: string;
   cwd: string;
   sessionId: string;
+  transcriptPath?: string;
   userText?: string;
   assistantText?: string;
   toolName?: string;
@@ -50,7 +51,9 @@ export function normalizeClaudeEvent(payload: unknown): NormalizedClaudeEvent {
     "output_text",
   ]);
   const toolName = firstString(event, ["tool_name", "toolName", "name", "tool"]);
+  const transcriptPath = firstString(event, ["transcript_path", "transcriptPath"]);
 
+  if (transcriptPath !== undefined) normalized.transcriptPath = transcriptPath;
   if (userText !== undefined) normalized.userText = userText;
   if (assistantText !== undefined) normalized.assistantText = assistantText;
   if (toolName !== undefined) normalized.toolName = toolName;
