@@ -1,60 +1,42 @@
 #!/usr/bin/env node
-import { runDisable } from "./commands/disable.js";
-import { runEnable } from "./commands/enable.js";
-import { runHook } from "./commands/hook.js";
-import { runList } from "./commands/list.js";
-import { runOpen } from "./commands/open.js";
-import { runScan } from "./commands/scan.js";
-import { runStatus } from "./commands/status.js";
 
-function printHelp(): void {
-  console.log(`
-AI Dev Logger MVP
+import { claudeAdapter, codexAdapter } from "./core/adapters";
+import { SUPPORTED_MODELS, type SupportedModel } from "./types/models";
+import { logError } from "./utils/log";
 
-Usage:
-  ai-dev-logger scan claude
-  ai-dev-logger enable claude --scope local
-  ai-dev-logger disable claude --scope local
-  ai-dev-logger status claude
-  ai-dev-logger hook claude
-  ai-dev-logger list
-  ai-dev-logger open <session-id>
-`);
-}
+const adapters: Record<
+  SupportedModel,
+  (model: SupportedModel) => Promise<void>
+> = {
+  claude: claudeAdapter,
+  codex: codexAdapter,
+};
+
+const modelList = SUPPORTED_MODELS.join(", ");
 
 async function main(): Promise<void> {
-  const [command, providerOrId, ...rest] = process.argv.slice(2);
-  const cwd = process.cwd();
+  const [, model] = process.argv.slice(2);
 
-  switch (command) {
-    case "scan":
-      await runScan(providerOrId, cwd);
-      return;
-    case "enable":
-      await runEnable(providerOrId, rest, cwd);
-      return;
-    case "disable":
-      await runDisable(providerOrId, rest, cwd);
-      return;
-    case "status":
-      await runStatus(providerOrId, cwd);
-      return;
-    case "hook":
-      await runHook(providerOrId);
-      return;
-    case "list":
-      await runList(cwd);
-      return;
-    case "open":
-      await runOpen(providerOrId, cwd);
-      return;
-    default:
-      printHelp();
+  if (!model) {
+    logError(`Please specify a model. Supported models: ${modelList}`);
+    process.exit(1);
   }
+
+  const key = model as keyof typeof adapters;
+
+  const adapter = adapters[key];
+  if (!adapter) {
+    logError(`Invalid model. Supported models: ${modelList}`);
+    process.exit(1);
+  }
+
+  await adapter(key);
 }
 
 main().catch((error: unknown) => {
-  console.error(error instanceof Error ? error.message : String(error));
+  logError(
+    "An error occurred:",
+    error instanceof Error ? error.message : String(error),
+  );
   process.exit(1);
 });
-
