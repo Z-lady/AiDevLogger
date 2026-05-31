@@ -1,6 +1,6 @@
-import { runClaude, runCodex, runQoder } from "../core/launcher";
-import type { SupportedModel } from "../types/models";
-import type { ProviderAdapter } from "./types";
+import { runClaude, runCodex, runQoder } from "../core/launcher.js";
+import type { SupportedModel } from "../types/models.js";
+import type { ProviderAdapter } from "./types.js";
 
 export const providerAdapters: Record<SupportedModel, ProviderAdapter> = {
   claude: {

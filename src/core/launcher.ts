@@ -2,16 +2,46 @@ import { spawn } from "child_process";
 import fs from "fs-extra";
 import * as os from "os";
 import * as path from "path";
+import { fileURLToPath } from "url";
 
-import type { SupportedModel } from "../types/models";
-import { ensureEnvironment } from "./detector";
+import type { SupportedModel } from "../types/models.js";
+import { ensureEnvironment } from "./detector.js";
 
 function shellQuote(value: string): string {
   return `'${value.replace(/'/g, "'\\''")}'`;
 }
 
 function cliEntrypoint(): string {
-  return path.resolve(process.argv[1] ?? "dist/cli");
+  if (process.argv[1]) {
+    return path.resolve(process.argv[1]);
+  }
+
+  return path.resolve(
+    path.dirname(fileURLToPath(import.meta.url)),
+    "..",
+    "cli.js",
+  );
+}
+
+function localTsxBinary(entrypoint: string): string {
+  const projectRoot = path.basename(path.dirname(entrypoint)) === "src"
+    ? path.dirname(path.dirname(entrypoint))
+    : process.cwd();
+  const binaryName = os.platform() === "win32" ? "tsx.cmd" : "tsx";
+  const candidate = path.join(projectRoot, "node_modules", ".bin", binaryName);
+
+  return fs.existsSync(candidate) ? candidate : "tsx";
+}
+
+function cliHookCommand(provider: SupportedModel): string {
+  const entrypoint = cliEntrypoint();
+  const isTypescriptEntrypoint =
+    entrypoint.endsWith(".ts") || entrypoint.endsWith(".tsx");
+  const runner = isTypescriptEntrypoint
+    ? localTsxBinary(entrypoint)
+    : process.execPath;
+
+  return `${shellQuote(runner)} ${shellQuote(entrypoint)} hook ${provider}`;
 }
 
 function runtimePluginDir(cwd: string, provider: SupportedModel): string {
@@ -25,9 +55,7 @@ async function writeJson(filePath: string, value: unknown): Promise<void> {
 
 async function prepareClaudePlugin(cwd: string): Promise<string> {
   const pluginDir = runtimePluginDir(cwd, "claude");
-  const command = `${shellQuote(process.execPath)} ${shellQuote(
-    cliEntrypoint(),
-  )} hook claude`;
+  const command = cliHookCommand("claude");
 
   await writeJson(path.join(pluginDir, ".claude-plugin", "plugin.json"), {
     name: "ai-dev-logger",

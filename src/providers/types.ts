@@ -1,4 +1,4 @@
-import type { SupportedModel } from "../types/models";
+import type { SupportedModel } from "../types/models.js";
 
 export interface ProviderAdapter {
   id: SupportedModel;

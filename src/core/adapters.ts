@@ -1,6 +1,6 @@
-import { ensureEnvironment } from "./detector";
-import { runClaude, runCodex, runQoder } from "./launcher";
-import { type SupportedModel } from "../types/models";
+import { ensureEnvironment } from "./detector.js";
+import { runClaude, runCodex, runQoder } from "./launcher.js";
+import { type SupportedModel } from "../types/models.js";
 
 export async function claudeAdapter(model: SupportedModel): Promise<void> {
   const result = await ensureEnvironment(model);

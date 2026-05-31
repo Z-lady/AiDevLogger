@@ -3,9 +3,9 @@ import https from "https";
 import fs from "fs-extra";
 import path from "path";
 
-import { runCommand } from "../utils/shell";
-import { logError, logInfo, logSuccess } from "../utils/log";
-import { type SupportedModel } from "../types/models";
+import { runCommand } from "../utils/shell.js";
+import { logError, logInfo, logSuccess } from "../utils/log.js";
+import { type SupportedModel } from "../types/models.js";
 
 // ─── CLI 安装元数据 ────────────────────────────────────────────────────
 interface CliMeta {

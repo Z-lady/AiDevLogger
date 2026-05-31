@@ -4,10 +4,10 @@ import * as path from "path";
 
 import { select } from "@clack/prompts";
 
-import { runCommand } from "../utils/shell";
-import { logWarning } from "../utils/log";
-import { type SupportedModel } from "../types/models";
-import { installCli, type InstallResult, CLI_META } from "./installer";
+import { runCommand } from "../utils/shell.js";
+import { logWarning } from "../utils/log.js";
+import { type SupportedModel } from "../types/models.js";
+import { installCli, type InstallResult, CLI_META } from "./installer.js";
 
 // ─── 检测 CLI 是否已安装 ──────────────────────────────────────────────
 

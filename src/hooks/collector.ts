@@ -1,6 +1,6 @@
-import { appendEvent, writeErrorLog } from "../storage/index";
-import type { SupportedModel } from "../types/models";
-import { normalizeHookEvent } from "./normalize";
+import { appendEvent, writeErrorLog } from "../storage/index.js";
+import type { SupportedModel } from "../types/models.js";
+import { normalizeHookEvent } from "./normalize.js";
 
 async function readStdin(): Promise<string> {
   return new Promise((resolve, reject) => {

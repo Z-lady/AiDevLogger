@@ -7,8 +7,8 @@ import type {
   SessionMeta,
   SessionSummary,
   UserMessageEvent,
-} from "../types/storage";
-import type { SupportedModel } from "../types/models";
+} from "../types/storage.js";
+import type { SupportedModel } from "../types/models.js";
 
 const DATA_DIR_NAME = ".ai-dev-logger";
 const SESSIONS_DIR_NAME = "sessions";

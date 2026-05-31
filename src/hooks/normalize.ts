@@ -1,5 +1,5 @@
-import type { SupportedModel } from "../types/models";
-import type { NormalizedEvent } from "../types/storage";
+import type { SupportedModel } from "../types/models.js";
+import type { NormalizedEvent } from "../types/storage.js";
 
 type RawHookInput = Record<string, unknown>;
 

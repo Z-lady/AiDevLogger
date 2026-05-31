@@ -1,10 +1,8 @@
 #!/usr/bin/env node
 
-import { getProviderAdapter, providerAdapters } from "./providers";
-import { runHookCollector } from "./hooks/collector";
-import { findSession, listSessions } from "./storage";
-import { SUPPORTED_MODELS, type SupportedModel } from "./types/models";
-import { logError, logInfo, logWarning } from "./utils/log";
+import { findSession, listSessions } from "./storage/index.js";
+import { SUPPORTED_MODELS, type SupportedModel } from "./types/models.js";
+import { logError, logInfo, logWarning } from "./utils/log.js";
 
 const providerList = SUPPORTED_MODELS.join(", ");
 
@@ -30,6 +28,7 @@ Examples:
 }
 
 async function printStatus(): Promise<void> {
+  const { providerAdapters } = await import("./providers/index.js");
   const sessions = await listSessions(process.cwd());
   logInfo(
     "AI Dev Logger",
@@ -86,6 +85,7 @@ async function runProvider(
   provider: SupportedModel,
   args: string[],
 ): Promise<void> {
+  const { getProviderAdapter } = await import("./providers/index.js");
   const adapter = getProviderAdapter(provider);
   if (!adapter) {
     logError(`Unsupported provider: ${provider}`);
@@ -97,7 +97,9 @@ async function runProvider(
 }
 
 async function main(): Promise<void> {
-  const [command, ...args] = process.argv.slice(2);
+  const rawArgs = process.argv.slice(2);
+  const normalizedArgs = rawArgs[0] === "pin" ? rawArgs.slice(1) : rawArgs;
+  const [command, ...args] = normalizedArgs;
 
   if (!command || command === "--help" || command === "-h") {
     printHelp();
@@ -113,6 +115,7 @@ async function main(): Promise<void> {
       return;
     }
 
+    const { runHookCollector } = await import("./hooks/collector.js");
     await runHookCollector(provider);
     return;
   }
