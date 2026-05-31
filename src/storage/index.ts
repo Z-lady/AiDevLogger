@@ -1,211 +1,281 @@
 import fs from "fs-extra";
 import * as path from "path";
-import { randomUUID } from "crypto";
 
-import type { Session, TranscriptMessage, ProjectInfo } from "../types/storage";
+import type {
+  AssistantMessageEvent,
+  NormalizedEvent,
+  SessionMeta,
+  SessionSummary,
+  UserMessageEvent,
+} from "../types/storage";
+import type { SupportedModel } from "../types/models";
 
-const DATA_DIR = path.join(process.cwd(), ".ai-dev-logger");
-const SESSIONS_DIR = path.join(DATA_DIR, "sessions");
-const PROJECTS_DIR = path.join(DATA_DIR, "projects");
+const DATA_DIR_NAME = ".ai-dev-logger";
+const SESSIONS_DIR_NAME = "sessions";
 
-// ─── 初始化 ──────────────────────────────────────────────────────────────
-
-async function ensureDirs(): Promise<void> {
-  await fs.ensureDir(SESSIONS_DIR);
-  await fs.ensureDir(PROJECTS_DIR);
+function dataDir(cwd: string): string {
+  return path.join(cwd, DATA_DIR_NAME);
 }
 
-// ─── Session ────────────────────────────────────────────────────────────
+function sessionDir(
+  cwd: string,
+  provider: SupportedModel,
+  sessionId: string,
+): string {
+  return path.join(dataDir(cwd), SESSIONS_DIR_NAME, provider, sessionId);
+}
 
-export async function createSession(model: string): Promise<Session> {
-  await ensureDirs();
+function metaPath(
+  cwd: string,
+  provider: SupportedModel,
+  sessionId: string,
+): string {
+  return path.join(sessionDir(cwd, provider, sessionId), "meta.json");
+}
 
-  const session: Session = {
-    id: randomUUID(),
-    model,
-    cwd: process.cwd(),
-    startTime: new Date().toISOString(),
-    messageCount: 0,
+function eventsPath(
+  cwd: string,
+  provider: SupportedModel,
+  sessionId: string,
+): string {
+  return path.join(sessionDir(cwd, provider, sessionId), "events.jsonl");
+}
+
+export function chatPath(
+  cwd: string,
+  provider: SupportedModel,
+  sessionId: string,
+): string {
+  return path.join(sessionDir(cwd, provider, sessionId), "chat.md");
+}
+
+function isMessageEvent(
+  event: NormalizedEvent,
+): event is UserMessageEvent | AssistantMessageEvent {
+  return event.type === "user" || event.type === "assistant";
+}
+
+function firstTimestamp(events: NormalizedEvent[], fallback: string): string {
+  return events[0]?.timestamp ?? fallback;
+}
+
+function latestTimestamp(events: NormalizedEvent[], fallback: string): string {
+  return events.at(-1)?.timestamp ?? fallback;
+}
+
+function currentTranscriptPath(events: NormalizedEvent[]): string | undefined {
+  for (let i = events.length - 1; i >= 0; i--) {
+    const transcriptPath = events[i]?.transcriptPath;
+    if (transcriptPath) return transcriptPath;
+  }
+  return undefined;
+}
+
+function buildMeta(
+  event: NormalizedEvent,
+  events: NormalizedEvent[],
+): SessionMeta {
+  const fallback = event.timestamp;
+  const transcriptPath = currentTranscriptPath(events);
+  const meta: SessionMeta = {
+    id: event.sessionId,
+    provider: event.provider,
+    cwd: event.cwd,
+    startedAt: firstTimestamp(events, fallback),
+    updatedAt: latestTimestamp(events, fallback),
+    messageCount: events.filter(isMessageEvent).length,
   };
 
-  const filePath = path.join(SESSIONS_DIR, `${session.id}.json`);
-  await fs.writeJson(filePath, session, { spaces: 2 });
-  return session;
-}
-
-export async function closeSession(sessionId: string): Promise<void> {
-  const session = await loadSession(sessionId);
-  if (!session) return;
-
-  // 如果已经有关闭时间，说明已经处理过，跳过
-  if (session.endTime) return;
-
-  session.endTime = new Date().toISOString();
-  await saveSession(session);
-
-  // 生成 Markdown 格式的可读记录
-  try {
-    const messages = await loadTranscript(sessionId);
-    const md = generateMarkdown(session, messages);
-    const mdPath = path.join(SESSIONS_DIR, `${sessionId}.md`);
-    await fs.writeFile(mdPath, md, "utf8");
-  } catch (error) {
-    // Markdown 生成失败不影响 session 关闭
-    const errorLog = `[closeSession] Failed to generate markdown for ${sessionId}: ${error}\n`;
-    await fs.appendFile(path.join(DATA_DIR, "error.log"), errorLog, "utf8");
+  if (transcriptPath) {
+    meta.transcriptPath = transcriptPath;
   }
+
+  const ended = [...events]
+    .reverse()
+    .find((item) => item.type === "session_end");
+  if (ended) {
+    meta.endedAt = ended.timestamp;
+  }
+
+  return meta;
 }
 
-// ─── Markdown 生成 ──────────────────────────────────────────────────────
+function formatHeader(meta: SessionMeta): string[] {
+  const lines = [
+    "# AI Development Conversation",
+    "",
+    `- Provider: ${meta.provider}`,
+    `- Session: ${meta.id}`,
+    `- Project: ${meta.cwd}`,
+    `- Started: ${meta.startedAt}`,
+    `- Updated: ${meta.updatedAt}`,
+  ];
 
-function formatTime(iso: string): string {
-  const d = new Date(iso);
-  return d.toLocaleTimeString("zh-CN", { hour12: false });
+  if (meta.endedAt) {
+    lines.push(`- Ended: ${meta.endedAt}`);
+  }
+
+  if (meta.transcriptPath) {
+    lines.push(`- Transcript: ${meta.transcriptPath}`);
+  }
+
+  lines.push("", "---", "");
+  return lines;
 }
 
-interface Exchange {
-  input: TranscriptMessage;
-  output: TranscriptMessage | null;
-}
+function renderMarkdown(meta: SessionMeta, events: NormalizedEvent[]): string {
+  const lines = formatHeader(meta);
+  let turn = 0;
+  let awaitingAssistant = false;
 
-function pairExchanges(messages: TranscriptMessage[]): Exchange[] {
-  const exchanges: Exchange[] = [];
-  let current: Exchange | null = null;
-
-  for (const msg of messages) {
-    if (msg.direction === "input") {
-      // 如果之前有一个未完成的 exchange（有 input 无 output），先保存
-      if (current) exchanges.push(current);
-      current = { input: msg, output: null };
-    } else if (msg.direction === "output" && current) {
-      // 将 AI 输出附加到当前 exchange
-      if (current.output) {
-        // 多段输出时合并
-        current.output.content += "\n\n" + msg.content;
-        current.output.id = msg.id; // 用最新的时间戳
-      } else {
-        current.output = msg;
+  for (const event of events) {
+    if (event.type === "user") {
+      if (awaitingAssistant) {
+        lines.push("_No assistant response was captured for this turn._", "");
       }
-    } else if (msg.direction === "output" && !current) {
-      // 没有对应 input 的 output（如欢迎消息），跳过
+
+      turn += 1;
+      awaitingAssistant = true;
+      lines.push(`## Turn ${turn} - User`, "");
+      lines.push(event.content, "");
+      continue;
+    }
+
+    if (event.type === "assistant") {
+      if (!awaitingAssistant) {
+        turn += 1;
+        lines.push(`## Turn ${turn} - Assistant`, "");
+      } else {
+        lines.push(`## Turn ${turn} - Assistant`, "");
+      }
+
+      lines.push(event.content || "_Empty assistant response._", "");
+      awaitingAssistant = false;
       continue;
     }
   }
 
-  if (current) exchanges.push(current);
-  return exchanges;
-}
-
-function generateMarkdown(
-  session: Session,
-  messages: TranscriptMessage[],
-): string {
-  const start = new Date(session.startTime);
-  const date = start.toLocaleDateString("zh-CN");
-  const time = formatTime(session.startTime);
-  const duration = session.endTime
-    ? (() => {
-        const ms = new Date(session.endTime).getTime() - start.getTime();
-        const mins = Math.floor(ms / 60000);
-        const secs = Math.floor((ms % 60000) / 1000);
-        return `${mins}分${secs}秒`;
-      })()
-    : "进行中";
-
-  const exchanges = pairExchanges(messages);
-
-  const lines = [
-    `# ${session.model} 对话记录`,
-    "",
-    `**日期**: ${date} ${time}`,
-    `**时长**: ${duration}`,
-    `**对话轮数**: ${exchanges.length} 轮`,
-    `**目录**: ${session.cwd}`,
-    "",
-    "---",
-    "",
-  ];
-
-  for (let i = 0; i < exchanges.length; i++) {
-    const ex = exchanges[i]!;
-    const inputTime = formatTime(ex.input.timestamp);
-
-    // 问答对标题：简要概括（取用户输入的前 60 字符）
-    const summary = ex.input.content.length > 60
-      ? ex.input.content.slice(0, 60) + "…"
-      : ex.input.content;
-    lines.push(`## 第 ${i + 1} 轮（${inputTime}）`, "");
-    lines.push(`**问**: ${summary}`, "");
-
-    if (ex.output) {
-      lines.push(`**答**:`, "");
-      lines.push(ex.output.content, "");
-    } else {
-      lines.push("*（AI 未回复）*", "");
-    }
-
-    lines.push("---", "");
+  if (awaitingAssistant) {
+    lines.push("_No assistant response was captured for this turn._", "");
   }
 
-  return lines.join("\n");
-}
-
-export async function loadSession(sessionId: string): Promise<Session | null> {
-  const filePath = path.join(SESSIONS_DIR, `${sessionId}.json`);
-  try {
-    return await fs.readJson(filePath);
-  } catch {
-    return null;
+  if (turn === 0) {
+    lines.push("_No conversation turns have been captured yet._", "");
   }
+
+  return `${lines.join("\n").trimEnd()}\n`;
 }
 
-export async function saveSession(session: Session): Promise<void> {
-  const filePath = path.join(SESSIONS_DIR, `${session.id}.json`);
-  await fs.writeJson(filePath, session, { spaces: 2 });
-}
-
-// ─── Transcript ─────────────────────────────────────────────────────────
-
-export async function appendMessage(msg: TranscriptMessage): Promise<void> {
-  const filePath = path.join(SESSIONS_DIR, `${msg.sessionId}.transcript.jsonl`);
-  const line = JSON.stringify(msg) + "\n";
-  await fs.appendFile(filePath, line, "utf8");
-
-  // 更新 session 计数
-  const session = await loadSession(msg.sessionId);
-  if (session) {
-    session.messageCount++;
-    await saveSession(session);
-  }
-}
-
-export async function loadTranscript(
-  sessionId: string,
-): Promise<TranscriptMessage[]> {
-  const filePath = path.join(SESSIONS_DIR, `${sessionId}.transcript.jsonl`);
+async function readEventsFromPath(
+  filePath: string,
+): Promise<NormalizedEvent[]> {
   try {
     const content = await fs.readFile(filePath, "utf8");
     return content
       .split("\n")
       .filter(Boolean)
-      .map((line) => JSON.parse(line) as TranscriptMessage);
+      .map((line) => JSON.parse(line) as NormalizedEvent);
   } catch {
     return [];
   }
 }
 
-// ─── Project ────────────────────────────────────────────────────────────
-
-export async function saveProject(info: ProjectInfo): Promise<void> {
-  const filePath = path.join(PROJECTS_DIR, `${info.hash}.json`);
-  await fs.writeJson(filePath, info, { spaces: 2 });
+export async function loadEvents(
+  cwd: string,
+  provider: SupportedModel,
+  sessionId: string,
+): Promise<NormalizedEvent[]> {
+  return readEventsFromPath(eventsPath(cwd, provider, sessionId));
 }
 
-export async function loadProject(hash: string): Promise<ProjectInfo | null> {
-  const filePath = path.join(PROJECTS_DIR, `${hash}.json`);
+export async function appendEvent(
+  event: NormalizedEvent,
+): Promise<SessionMeta> {
+  const dir = sessionDir(event.cwd, event.provider, event.sessionId);
+  await fs.ensureDir(dir);
+
+  const eventFile = eventsPath(event.cwd, event.provider, event.sessionId);
+  await fs.appendFile(eventFile, `${JSON.stringify(event)}\n`, "utf8");
+
+  const events = await loadEvents(event.cwd, event.provider, event.sessionId);
+  const meta = buildMeta(event, events);
+
+  await fs.writeJson(
+    metaPath(event.cwd, event.provider, event.sessionId),
+    meta,
+    {
+      spaces: 2,
+    },
+  );
+  await fs.writeFile(
+    chatPath(event.cwd, event.provider, event.sessionId),
+    renderMarkdown(meta, events),
+    "utf8",
+  );
+
+  return meta;
+}
+
+export async function listSessions(cwd: string): Promise<SessionSummary[]> {
+  const root = path.join(dataDir(cwd), SESSIONS_DIR_NAME);
+  const summaries: SessionSummary[] = [];
+
+  let providers: string[] = [];
   try {
-    return await fs.readJson(filePath);
+    providers = await fs.readdir(root);
   } catch {
-    return null;
+    return summaries;
   }
+
+  for (const providerName of providers) {
+    const provider = providerName as SupportedModel;
+    const providerDir = path.join(root, provider);
+    let sessionIds: string[] = [];
+    try {
+      sessionIds = await fs.readdir(providerDir);
+    } catch {
+      continue;
+    }
+
+    for (const sessionId of sessionIds) {
+      const filePath = metaPath(cwd, provider, sessionId);
+      try {
+        const meta = (await fs.readJson(filePath)) as SessionMeta;
+        summaries.push({
+          ...meta,
+          chatPath: chatPath(cwd, provider, sessionId),
+          eventPath: eventsPath(cwd, provider, sessionId),
+        });
+      } catch {
+        continue;
+      }
+    }
+  }
+
+  return summaries.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+}
+
+export async function findSession(
+  cwd: string,
+  sessionId: string,
+): Promise<SessionSummary | null> {
+  const sessions = await listSessions(cwd);
+  return (
+    sessions.find(
+      (session) => session.id === sessionId || session.id.startsWith(sessionId),
+    ) ?? null
+  );
+}
+
+export async function writeErrorLog(
+  cwd: string,
+  message: string,
+): Promise<void> {
+  const filePath = path.join(dataDir(cwd), "error.log");
+  await fs.ensureDir(path.dirname(filePath));
+  await fs.appendFile(
+    filePath,
+    `${new Date().toISOString()} ${message}\n`,
+    "utf8",
+  );
 }

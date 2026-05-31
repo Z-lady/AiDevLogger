@@ -1,42 +1,153 @@
 #!/usr/bin/env node
 
-import { claudeAdapter, codexAdapter } from "./core/adapters";
+import { getProviderAdapter, providerAdapters } from "./providers";
+import { runHookCollector } from "./hooks/collector";
+import { findSession, listSessions } from "./storage";
 import { SUPPORTED_MODELS, type SupportedModel } from "./types/models";
-import { logError } from "./utils/log";
+import { logError, logInfo, logWarning } from "./utils/log";
 
-const adapters: Record<
-  SupportedModel,
-  (model: SupportedModel) => Promise<void>
-> = {
-  claude: claudeAdapter,
-  codex: codexAdapter,
-};
+const providerList = SUPPORTED_MODELS.join(", ");
 
-const modelList = SUPPORTED_MODELS.join(", ");
+function isProvider(value: string | undefined): value is SupportedModel {
+  return SUPPORTED_MODELS.includes(value as SupportedModel);
+}
+
+function printHelp(): void {
+  console.log(`Usage:
+  pin <provider> [...args]        Run an agent CLI through ai-dev-logger
+  pin hook <provider>             Internal hook entrypoint
+  pin status                      Show local logger status
+  pin list                        List captured sessions in this project
+  pin open <session-id>           Print a captured chat.md path
+
+Providers: ${providerList}
+
+Examples:
+  pin claude
+  pin claude --model sonnet
+  pin hook claude
+  pin list`);
+}
+
+async function printStatus(): Promise<void> {
+  const sessions = await listSessions(process.cwd());
+  logInfo(
+    "AI Dev Logger",
+    [
+      `Project: ${process.cwd()}`,
+      `Sessions: ${sessions.length}`,
+      "",
+      ...SUPPORTED_MODELS.map((provider) => {
+        const adapter = providerAdapters[provider];
+        return `${provider}: ${adapter.launchMode} - ${adapter.description}`;
+      }),
+    ].join("\n"),
+  );
+}
+
+async function printSessions(): Promise<void> {
+  const sessions = await listSessions(process.cwd());
+  if (sessions.length === 0) {
+    logWarning("No captured sessions found");
+    return;
+  }
+
+  for (const session of sessions) {
+    console.log(
+      [
+        session.id,
+        session.provider,
+        session.messageCount.toString(),
+        session.updatedAt,
+        session.chatPath,
+      ].join("\t"),
+    );
+  }
+}
+
+async function printSessionPath(sessionId: string | undefined): Promise<void> {
+  if (!sessionId) {
+    logError("Missing session id");
+    process.exitCode = 1;
+    return;
+  }
+
+  const session = await findSession(process.cwd(), sessionId);
+  if (!session) {
+    logError("Session not found", sessionId);
+    process.exitCode = 1;
+    return;
+  }
+
+  console.log(session.chatPath);
+}
+
+async function runProvider(
+  provider: SupportedModel,
+  args: string[],
+): Promise<void> {
+  const adapter = getProviderAdapter(provider);
+  if (!adapter) {
+    logError(`Unsupported provider: ${provider}`);
+    process.exitCode = 1;
+    return;
+  }
+
+  await adapter.run(args);
+}
 
 async function main(): Promise<void> {
-  const [, model] = process.argv.slice(2);
+  const [command, ...args] = process.argv.slice(2);
 
-  if (!model) {
-    logError(`Please specify a model. Supported models: ${modelList}`);
-    process.exit(1);
+  if (!command || command === "--help" || command === "-h") {
+    printHelp();
+    return;
   }
 
-  const key = model as keyof typeof adapters;
+  if (command === "hook") {
+    const [provider] = args;
+    if (!isProvider(provider)) {
+      process.stderr.write(
+        `[ai-dev-logger] invalid hook provider. Supported: ${providerList}\n`,
+      );
+      return;
+    }
 
-  const adapter = adapters[key];
-  if (!adapter) {
-    logError(`Invalid model. Supported models: ${modelList}`);
-    process.exit(1);
+    await runHookCollector(provider);
+    return;
   }
 
-  await adapter(key);
+  if (command === "status") {
+    await printStatus();
+    return;
+  }
+
+  if (command === "list") {
+    await printSessions();
+    return;
+  }
+
+  if (command === "open") {
+    await printSessionPath(args[0]);
+    return;
+  }
+
+  if (isProvider(command)) {
+    await runProvider(command, args);
+    return;
+  }
+
+  logError(
+    `Unknown command: ${command}`,
+    `Supported providers: ${providerList}`,
+  );
+  process.exitCode = 1;
 }
 
 main().catch((error: unknown) => {
   logError(
-    "An error occurred:",
+    "An error occurred",
     error instanceof Error ? error.message : String(error),
   );
-  process.exit(1);
+  process.exitCode = 1;
 });

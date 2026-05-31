@@ -3,12 +3,13 @@ import https from "https";
 import fs from "fs-extra";
 import path from "path";
 
-import { runCommand } from "@/utils/shell";
+import { runCommand } from "../utils/shell";
 import { logError, logInfo, logSuccess } from "../utils/log";
 import { type SupportedModel } from "../types/models";
 
 // ─── CLI 安装元数据 ────────────────────────────────────────────────────
 interface CliMeta {
+  commandName?: string;
   npmPackage: string;
   githubRepo: string;
   brewFormula?: string;
@@ -27,6 +28,12 @@ export const CLI_META: Record<SupportedModel, CliMeta> = {
     githubRepo: "openai/codex",
     brewFormula: "openai/codex",
     wingetId: "OpenAI.Codex",
+  },
+  qoder: {
+    commandName: "qodercli",
+    npmPackage: "@qoder-ai/qodercli",
+    githubRepo: "qoder-ai/qodercli",
+    brewFormula: "qoderai/qoder/qodercli --cask",
   },
 };
 
@@ -245,7 +252,7 @@ export async function installCli(
     );
     logError(
       "Manual installation required",
-      `Please install Node.js from https://nodejs.org, then run: npm install -g ${meta.npmPackage}`,
+      `Please install Node from https://nodejs.org, then run: npm install -g ${meta.npmPackage}`,
     );
     return "failed";
   }

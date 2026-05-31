@@ -1,12 +1,12 @@
-import * as fs from "fs-extra";
+import fs from "fs-extra";
 import * as os from "os";
 import * as path from "path";
 
 import { select } from "@clack/prompts";
 
-import { runCommand } from "@/utils/shell";
-import { logInfo, logWarning } from "@/utils/log";
-import { type SupportedModel } from "@/types/models";
+import { runCommand } from "../utils/shell";
+import { logWarning } from "../utils/log";
+import { type SupportedModel } from "../types/models";
 import { installCli, type InstallResult, CLI_META } from "./installer";
 
 // ─── 检测 CLI 是否已安装 ──────────────────────────────────────────────
@@ -14,11 +14,22 @@ import { installCli, type InstallResult, CLI_META } from "./installer";
 export async function isCliInstalled(
   cliName: SupportedModel,
 ): Promise<boolean> {
+  const command = CLI_META[cliName].commandName ?? cliName;
+
   try {
-    await runCommand(cliName, ["--version"]);
+    await runCommand(command, ["--version"]);
     return true;
   } catch {
-    return false;
+    const absPath = await tryResolveCliPath(command);
+    if (!absPath) return false;
+
+    try {
+      await runCommand(absPath, ["--version"]);
+      process.env.PATH = `${path.dirname(absPath)}:${process.env.PATH}`;
+      return true;
+    } catch {
+      return false;
+    }
   }
 }
 
@@ -53,8 +64,6 @@ function getCommonPaths(): string[] {
 }
 
 async function tryResolveCliPath(cliName: string): Promise<string | null> {
-  const candidates = [cliName];
-
   // 尝试常见 bin 路径
   for (const dir of getCommonPaths()) {
     // Windows 尝试带 .exe 和不带
@@ -110,7 +119,8 @@ export async function ensureEnvironment(
       if (verified) return "success";
 
       // PATH 未刷新，尝试通过绝对路径查找
-      const absPath = await tryResolveCliPath(cliName);
+      const command = CLI_META[cliName].commandName ?? cliName;
+      const absPath = await tryResolveCliPath(command);
       if (absPath) {
         // 找到二进制，加入 PATH
         const binDir = path.dirname(absPath);
