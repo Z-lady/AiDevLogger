@@ -26,8 +26,6 @@ export const providerAdapters: Record<SupportedModel, ProviderAdapter> = {
   },
 };
 
-export function getProviderAdapter(
-  provider: string,
-): ProviderAdapter | undefined {
+export function getProviderAdapter(provider: string) {
   return providerAdapters[provider as SupportedModel];
 }

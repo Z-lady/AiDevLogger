@@ -9,6 +9,7 @@ import type {
   UserMessageEvent,
 } from "../types/storage.js";
 import type { SupportedModel } from "../types/models.js";
+import { trace } from "../utils/trace.js";
 
 const DATA_DIR_NAME = ".ai-dev-logger";
 const SESSIONS_DIR_NAME = "sessions";
@@ -192,26 +193,44 @@ export async function appendEvent(
   event: NormalizedEvent,
 ): Promise<SessionMeta> {
   const dir = sessionDir(event.cwd, event.provider, event.sessionId);
+  await trace(event.cwd, "storage", "appendEvent started", {
+    provider: event.provider,
+    sessionId: event.sessionId,
+    type: event.type,
+    rawEventName: event.rawEventName,
+    dir,
+  });
+
   await fs.ensureDir(dir);
 
   const eventFile = eventsPath(event.cwd, event.provider, event.sessionId);
   await fs.appendFile(eventFile, `${JSON.stringify(event)}\n`, "utf8");
+  await trace(event.cwd, "storage", "event jsonl appended", {
+    eventFile,
+  });
 
   const events = await loadEvents(event.cwd, event.provider, event.sessionId);
   const meta = buildMeta(event, events);
+  await trace(event.cwd, "storage", "events loaded and meta built", {
+    eventCount: events.length,
+    messageCount: meta.messageCount,
+    startedAt: meta.startedAt,
+    updatedAt: meta.updatedAt,
+  });
 
-  await fs.writeJson(
-    metaPath(event.cwd, event.provider, event.sessionId),
-    meta,
-    {
-      spaces: 2,
-    },
-  );
-  await fs.writeFile(
-    chatPath(event.cwd, event.provider, event.sessionId),
-    renderMarkdown(meta, events),
-    "utf8",
-  );
+  const metaFile = metaPath(event.cwd, event.provider, event.sessionId);
+  await fs.writeJson(metaFile, meta, {
+    spaces: 2,
+  });
+  await trace(event.cwd, "storage", "meta written", { metaFile });
+
+  const markdown = renderMarkdown(meta, events);
+  const markdownFile = chatPath(event.cwd, event.provider, event.sessionId);
+  await fs.writeFile(markdownFile, markdown, "utf8");
+  await trace(event.cwd, "storage", "chat markdown written", {
+    markdownFile,
+    bytes: Buffer.byteLength(markdown),
+  });
 
   return meta;
 }

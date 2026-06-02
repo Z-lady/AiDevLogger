@@ -3,6 +3,7 @@
 import { findSession, listSessions } from "./storage/index.js";
 import { SUPPORTED_MODELS, type SupportedModel } from "./types/models.js";
 import { logError, logInfo, logWarning } from "./utils/log.js";
+import { followDebugLog } from "./utils/trace.js";
 
 const providerList = SUPPORTED_MODELS.join(", ");
 
@@ -14,17 +15,22 @@ function printHelp(): void {
   console.log(`Usage:
   pin <provider> [...args]        Run an agent CLI through ai-dev-logger
   pin hook <provider>             Internal hook entrypoint
+  pin debug-hook <provider> <json> Run a hook payload directly for debugging
   pin status                      Show local logger status
   pin list                        List captured sessions in this project
   pin open <session-id>           Print a captured chat.md path
+  pin debug                       Follow the project debug log
 
 Providers: ${providerList}
 
 Examples:
+  pin --debug claude
+  pin --hook-inspect claude
   pin claude
   pin claude --model sonnet
   pin hook claude
-  pin list`);
+  pin debug-hook claude '{"hook_event_name":"UserPromptSubmit","session_id":"debug-1","prompt":"hello"}'
+  pin debug`);
 }
 
 async function printStatus(): Promise<void> {
@@ -96,9 +102,74 @@ async function runProvider(
   await adapter.run(args);
 }
 
+function normalizeCliArgs(rawArgs: string[]): {
+  args: string[];
+  debugEnabled: boolean;
+  hookInspectPort: string | undefined;
+} {
+  const withoutBinAlias = rawArgs[0] === "pin" ? rawArgs.slice(1) : rawArgs;
+  const args = [...withoutBinAlias];
+  let debugEnabled = false;
+  let hookInspectPort: string | undefined;
+
+  while (args.length > 0) {
+    const option = args[0];
+    if (option === "--debug" || option === "--trace") {
+      debugEnabled = true;
+      args.shift();
+      continue;
+    }
+
+    if (option === "--hook-inspect" || option === "--inspect-hook") {
+      hookInspectPort = "9229";
+      args.shift();
+      continue;
+    }
+
+    if (
+      option?.startsWith("--hook-inspect=") ||
+      option?.startsWith("--inspect-hook=")
+    ) {
+      hookInspectPort = option.split("=", 2)[1] || "9229";
+      args.shift();
+      continue;
+    }
+
+    break;
+  }
+
+  const pinDebugIndex = args.indexOf("--pin-debug");
+  if (pinDebugIndex >= 0) {
+    debugEnabled = true;
+    args.splice(pinDebugIndex, 1);
+  }
+
+  return { args, debugEnabled, hookInspectPort };
+}
+
+async function readDebugHookPayload(input: string): Promise<string> {
+  if (!input.startsWith("@")) return input;
+
+  const fs = await import("fs-extra");
+  return fs.readFile(input.slice(1), "utf8");
+}
+
 async function main(): Promise<void> {
   const rawArgs = process.argv.slice(2);
-  const normalizedArgs = rawArgs[0] === "pin" ? rawArgs.slice(1) : rawArgs;
+  const {
+    args: normalizedArgs,
+    debugEnabled,
+    hookInspectPort,
+  } = normalizeCliArgs(rawArgs);
+  if (debugEnabled) {
+    process.env.AI_DEV_LOGGER_DEBUG = "1";
+  }
+  if (hookInspectPort) {
+    process.env.AI_DEV_LOGGER_DEBUG = "1";
+    process.env.AI_DEV_LOGGER_HOOK_INSPECT = "1";
+    process.env.AI_DEV_LOGGER_HOOK_INSPECT_PORT = hookInspectPort;
+  }
+
   const [command, ...args] = normalizedArgs;
 
   if (!command || command === "--help" || command === "-h") {
@@ -120,6 +191,29 @@ async function main(): Promise<void> {
     return;
   }
 
+  if (command === "debug-hook") {
+    const [provider, payloadInput] = args;
+    if (!isProvider(provider)) {
+      logError(`Invalid debug-hook provider. Supported: ${providerList}`);
+      process.exitCode = 1;
+      return;
+    }
+
+    if (!payloadInput) {
+      logError(
+        "Missing debug hook payload",
+        "Use inline JSON or @path/to/payload.json",
+      );
+      process.exitCode = 1;
+      return;
+    }
+
+    process.env.AI_DEV_LOGGER_DEBUG = "1";
+    const { runHookCollector } = await import("./hooks/collector.js");
+    await runHookCollector(provider, await readDebugHookPayload(payloadInput));
+    return;
+  }
+
   if (command === "status") {
     await printStatus();
     return;
@@ -132,6 +226,11 @@ async function main(): Promise<void> {
 
   if (command === "open") {
     await printSessionPath(args[0]);
+    return;
+  }
+
+  if (command === "debug") {
+    await followDebugLog(process.cwd());
     return;
   }
 

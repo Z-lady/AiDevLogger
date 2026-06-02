@@ -1,10 +1,12 @@
 import { spawn } from "child_process";
+import { createRequire } from "module";
 import fs from "fs-extra";
 import * as os from "os";
 import * as path from "path";
 import { fileURLToPath } from "url";
 
 import type { SupportedModel } from "../types/models.js";
+import { trace } from "../utils/trace.js";
 import { ensureEnvironment } from "./detector.js";
 
 function shellQuote(value: string): string {
@@ -23,20 +25,83 @@ function cliEntrypoint(): string {
   );
 }
 
-function localTsxBinary(entrypoint: string): string {
-  const projectRoot = path.basename(path.dirname(entrypoint)) === "src"
+function projectRootForEntrypoint(entrypoint: string): string {
+  return path.basename(path.dirname(entrypoint)) === "src"
     ? path.dirname(path.dirname(entrypoint))
     : process.cwd();
+}
+
+function localTsxBinary(entrypoint: string): string {
+  const projectRoot = projectRootForEntrypoint(entrypoint);
   const binaryName = os.platform() === "win32" ? "tsx.cmd" : "tsx";
   const candidate = path.join(projectRoot, "node_modules", ".bin", binaryName);
 
   return fs.existsSync(candidate) ? candidate : "tsx";
 }
 
+function localTsxCli(entrypoint: string): string {
+  const projectRoot = projectRootForEntrypoint(entrypoint);
+
+  try {
+    return createRequire(path.join(projectRoot, "package.json")).resolve(
+      "tsx/cli",
+    );
+  } catch {
+    const candidate = path.join(
+      projectRoot,
+      "node_modules",
+      "tsx",
+      "dist",
+      "cli.mjs",
+    );
+    if (fs.existsSync(candidate)) return candidate;
+
+    throw new Error(
+      "Cannot enable hook inspector for a TypeScript entrypoint because tsx/cli was not found.",
+    );
+  }
+}
+
+function hookInspectorArg(): string | undefined {
+  const enabled = process.env.AI_DEV_LOGGER_HOOK_INSPECT;
+  if (!enabled || enabled === "0" || enabled.toLowerCase() === "false") {
+    return undefined;
+  }
+
+  const port =
+    process.env.AI_DEV_LOGGER_HOOK_INSPECT_PORT ??
+    (/^\d+$/.test(enabled) ? enabled : "9229");
+
+  return `--inspect-brk=${port}`;
+}
+
 function cliHookCommand(provider: SupportedModel): string {
   const entrypoint = cliEntrypoint();
   const isTypescriptEntrypoint =
     entrypoint.endsWith(".ts") || entrypoint.endsWith(".tsx");
+  const inspectorArg = hookInspectorArg();
+
+  if (inspectorArg) {
+    if (isTypescriptEntrypoint) {
+      return [
+        shellQuote(process.execPath),
+        inspectorArg,
+        shellQuote(localTsxCli(entrypoint)),
+        shellQuote(entrypoint),
+        "hook",
+        provider,
+      ].join(" ");
+    }
+
+    return [
+      shellQuote(process.execPath),
+      inspectorArg,
+      shellQuote(entrypoint),
+      "hook",
+      provider,
+    ].join(" ");
+  }
+
   const runner = isTypescriptEntrypoint
     ? localTsxBinary(entrypoint)
     : process.execPath;
@@ -56,6 +121,11 @@ async function writeJson(filePath: string, value: unknown): Promise<void> {
 async function prepareClaudePlugin(cwd: string): Promise<string> {
   const pluginDir = runtimePluginDir(cwd, "claude");
   const command = cliHookCommand("claude");
+
+  await trace(cwd, "launcher", "preparing claude plugin", {
+    pluginDir,
+    hookCommand: command,
+  });
 
   await writeJson(path.join(pluginDir, ".claude-plugin", "plugin.json"), {
     name: "ai-dev-logger",
@@ -89,6 +159,7 @@ async function prepareClaudePlugin(cwd: string): Promise<string> {
     },
   });
 
+  await trace(cwd, "launcher", "claude plugin prepared", { pluginDir });
   return pluginDir;
 }
 
@@ -149,6 +220,12 @@ async function spawnInherited(
   const resolvedDir = path.dirname(resolvedCommand);
   const inheritedPath = process.env.PATH ?? "";
 
+  await trace(process.cwd(), "launcher", "spawning provider process", {
+    command,
+    resolvedCommand,
+    args,
+  });
+
   await new Promise<void>((resolve, reject) => {
     const child = spawn(resolvedCommand, args, {
       cwd: process.cwd(),
@@ -160,21 +237,40 @@ async function spawnInherited(
       stdio: "inherit",
     });
 
-    child.on("error", reject);
-    child.on("exit", (code, signal) => {
-      if (signal) {
-        process.kill(process.pid, signal);
-        return;
-      }
+    child.on("error", (error) => {
+      void trace(process.cwd(), "launcher", "provider process failed", {
+        command,
+        message: error.message,
+      }).catch(() => {});
+      reject(error);
+    });
 
-      process.exitCode = code ?? 0;
-      resolve();
+    child.on("exit", (code, signal) => {
+      void trace(process.cwd(), "launcher", "provider process exited", {
+        command,
+        code,
+        signal,
+      })
+        .catch(() => {})
+        .finally(() => {
+          if (signal) {
+            process.kill(process.pid, signal);
+            return;
+          }
+
+          process.exitCode = code ?? 0;
+          resolve();
+        });
     });
   });
 }
 
 export async function runClaude(args: string[]): Promise<void> {
+  await trace(process.cwd(), "launcher", "checking claude environment");
   const result = await ensureEnvironment("claude");
+  await trace(process.cwd(), "launcher", "claude environment check completed", {
+    result,
+  });
   if (result !== "success") return;
 
   const pluginDir = await prepareClaudePlugin(process.cwd());
@@ -186,7 +282,11 @@ export async function runClaude(args: string[]): Promise<void> {
 }
 
 export async function runCodex(args: string[]): Promise<void> {
+  await trace(process.cwd(), "launcher", "checking codex environment");
   const result = await ensureEnvironment("codex");
+  await trace(process.cwd(), "launcher", "codex environment check completed", {
+    result,
+  });
   if (result !== "success") return;
 
   await spawnInherited("codex", args, {
@@ -196,7 +296,11 @@ export async function runCodex(args: string[]): Promise<void> {
 }
 
 export async function runQoder(args: string[]): Promise<void> {
+  await trace(process.cwd(), "launcher", "checking qoder environment");
   const result = await ensureEnvironment("qoder");
+  await trace(process.cwd(), "launcher", "qoder environment check completed", {
+    result,
+  });
   if (result !== "success") return;
 
   await spawnInherited("qodercli", args, {

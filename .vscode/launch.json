@@ -1,0 +1,67 @@
+{
+  "version": "0.1.0",
+  "configurations": [
+    {
+      "type": "node",
+      "request": "launch",
+      "name": "调试 CLI",
+      "runtimeExecutable": "tsx",
+      "program": "${workspaceFolder}/src/cli.ts",
+      "args": ["pin", "claude", "--version"],
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal",
+      "skipFiles": ["<node_internals>/**"]
+    },
+    {
+      "type": "node",
+      "request": "launch",
+      "name": "调试 CLI (带参数)",
+      "runtimeExecutable": "tsx",
+      "program": "${workspaceFolder}/src/cli.ts",
+      "args": ["${input:command}", "${input:model}"],
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal",
+      "skipFiles": ["<node_internals>/**"]
+    },
+    {
+      "type": "node",
+      "request": "launch",
+      "name": "调试 Hook/Storage (inline JSON)",
+      "runtimeExecutable": "tsx",
+      "program": "${workspaceFolder}/src/cli.ts",
+      "args": ["debug-hook", "claude", "${input:hookPayload}"],
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal",
+      "skipFiles": ["<node_internals>/**"]
+    },
+    {
+      "type": "node",
+      "request": "attach",
+      "name": "Attach Claude Hook 子进程 (9229)",
+      "port": 9229,
+      "restart": true,
+      "cwd": "${workspaceFolder}",
+      "skipFiles": ["<node_internals>/**"]
+    }
+  ],
+  "inputs": [
+    {
+      "id": "command",
+      "type": "promptString",
+      "description": "Please enter command to test",
+      "default": "scan"
+    },
+    {
+      "id": "model",
+      "type": "promptString",
+      "description": "Please enter model to test",
+      "default": "claude"
+    },
+    {
+      "id": "hookPayload",
+      "type": "promptString",
+      "description": "Claude hook JSON payload",
+      "default": "{\"hook_event_name\":\"UserPromptSubmit\",\"session_id\":\"debug-vscode\",\"prompt\":\"hello\"}"
+    }
+  ]
+}
