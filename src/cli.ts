@@ -154,6 +154,30 @@ async function readDebugHookPayload(input: string): Promise<string> {
   return fs.readFile(input.slice(1), "utf8");
 }
 
+async function waitForHookDebugger(): Promise<void> {
+  const enabled = process.env.AI_DEV_LOGGER_HOOK_INSPECT;
+  if (!enabled || enabled === "0" || enabled.toLowerCase() === "false") {
+    return;
+  }
+
+  const rawPort =
+    process.env.AI_DEV_LOGGER_HOOK_INSPECT_PORT ??
+    (/^\d+$/.test(enabled) ? enabled : "9229");
+  const port = Number.parseInt(rawPort, 10);
+
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new Error(`Invalid hook inspector port: ${rawPort}`);
+  }
+
+  const inspector = await import("node:inspector");
+  if (inspector.url()) return;
+
+  process.stderr.write(
+    `[ai-dev-logger] hook waiting for debugger on 127.0.0.1:${port}\n`,
+  );
+  inspector.open(port, "127.0.0.1", true);
+}
+
 async function main(): Promise<void> {
   const rawArgs = process.argv.slice(2);
   const {
@@ -186,6 +210,7 @@ async function main(): Promise<void> {
       return;
     }
 
+    await waitForHookDebugger();
     const { runHookCollector } = await import("./hooks/collector.js");
     await runHookCollector(provider);
     return;

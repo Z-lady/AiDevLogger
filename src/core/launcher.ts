@@ -1,5 +1,4 @@
 import { spawn } from "child_process";
-import { createRequire } from "module";
 import fs from "fs-extra";
 import * as os from "os";
 import * as path from "path";
@@ -9,157 +8,27 @@ import type { SupportedModel } from "../types/models.js";
 import { trace } from "../utils/trace.js";
 import { ensureEnvironment } from "./detector.js";
 
-function shellQuote(value: string): string {
-  return `'${value.replace(/'/g, "'\\''")}'`;
-}
-
-function cliEntrypoint(): string {
-  if (process.argv[1]) {
-    return path.resolve(process.argv[1]);
-  }
-
+function packageRoot(): string {
   return path.resolve(
     path.dirname(fileURLToPath(import.meta.url)),
     "..",
-    "cli.js",
+    "..",
   );
 }
 
-function projectRootForEntrypoint(entrypoint: string): string {
-  return path.basename(path.dirname(entrypoint)) === "src"
-    ? path.dirname(path.dirname(entrypoint))
-    : process.cwd();
-}
+async function claudePluginDir(): Promise<string> {
+  const pluginDir = path.join(packageRoot(), "plugins", "claude");
+  const requiredFiles = [
+    path.join(pluginDir, ".claude-plugin", "plugin.json"),
+    path.join(pluginDir, "hooks", "hooks.json"),
+  ];
 
-function localTsxBinary(entrypoint: string): string {
-  const projectRoot = projectRootForEntrypoint(entrypoint);
-  const binaryName = os.platform() === "win32" ? "tsx.cmd" : "tsx";
-  const candidate = path.join(projectRoot, "node_modules", ".bin", binaryName);
-
-  return fs.existsSync(candidate) ? candidate : "tsx";
-}
-
-function localTsxCli(entrypoint: string): string {
-  const projectRoot = projectRootForEntrypoint(entrypoint);
-
-  try {
-    return createRequire(path.join(projectRoot, "package.json")).resolve(
-      "tsx/cli",
-    );
-  } catch {
-    const candidate = path.join(
-      projectRoot,
-      "node_modules",
-      "tsx",
-      "dist",
-      "cli.mjs",
-    );
-    if (fs.existsSync(candidate)) return candidate;
-
-    throw new Error(
-      "Cannot enable hook inspector for a TypeScript entrypoint because tsx/cli was not found.",
-    );
-  }
-}
-
-function hookInspectorArg(): string | undefined {
-  const enabled = process.env.AI_DEV_LOGGER_HOOK_INSPECT;
-  if (!enabled || enabled === "0" || enabled.toLowerCase() === "false") {
-    return undefined;
-  }
-
-  const port =
-    process.env.AI_DEV_LOGGER_HOOK_INSPECT_PORT ??
-    (/^\d+$/.test(enabled) ? enabled : "9229");
-
-  return `--inspect-brk=${port}`;
-}
-
-function cliHookCommand(provider: SupportedModel): string {
-  const entrypoint = cliEntrypoint();
-  const isTypescriptEntrypoint =
-    entrypoint.endsWith(".ts") || entrypoint.endsWith(".tsx");
-  const inspectorArg = hookInspectorArg();
-
-  if (inspectorArg) {
-    if (isTypescriptEntrypoint) {
-      return [
-        shellQuote(process.execPath),
-        inspectorArg,
-        shellQuote(localTsxCli(entrypoint)),
-        shellQuote(entrypoint),
-        "hook",
-        provider,
-      ].join(" ");
+  for (const filePath of requiredFiles) {
+    if (!(await fs.pathExists(filePath))) {
+      throw new Error(`Claude plugin resource is missing: ${filePath}`);
     }
-
-    return [
-      shellQuote(process.execPath),
-      inspectorArg,
-      shellQuote(entrypoint),
-      "hook",
-      provider,
-    ].join(" ");
   }
 
-  const runner = isTypescriptEntrypoint
-    ? localTsxBinary(entrypoint)
-    : process.execPath;
-
-  return `${shellQuote(runner)} ${shellQuote(entrypoint)} hook ${provider}`;
-}
-
-function runtimePluginDir(cwd: string, provider: SupportedModel): string {
-  return path.join(cwd, ".ai-dev-logger", "runtime", `${provider}-plugin`);
-}
-
-async function writeJson(filePath: string, value: unknown): Promise<void> {
-  await fs.ensureDir(path.dirname(filePath));
-  await fs.writeJson(filePath, value, { spaces: 2 });
-}
-
-async function prepareClaudePlugin(cwd: string): Promise<string> {
-  const pluginDir = runtimePluginDir(cwd, "claude");
-  const command = cliHookCommand("claude");
-
-  await trace(cwd, "launcher", "preparing claude plugin", {
-    pluginDir,
-    hookCommand: command,
-  });
-
-  await writeJson(path.join(pluginDir, ".claude-plugin", "plugin.json"), {
-    name: "ai-dev-logger",
-    version: "0.1.0",
-    description:
-      "Capture Claude Code lifecycle events as project-local Markdown.",
-  });
-
-  await writeJson(path.join(pluginDir, "hooks", "hooks.json"), {
-    hooks: {
-      SessionStart: [
-        {
-          hooks: [{ type: "command", command }],
-        },
-      ],
-      UserPromptSubmit: [
-        {
-          hooks: [{ type: "command", command }],
-        },
-      ],
-      Stop: [
-        {
-          hooks: [{ type: "command", command }],
-        },
-      ],
-      SessionEnd: [
-        {
-          hooks: [{ type: "command", command }],
-        },
-      ],
-    },
-  });
-
-  await trace(cwd, "launcher", "claude plugin prepared", { pluginDir });
   return pluginDir;
 }
 
@@ -273,7 +142,11 @@ export async function runClaude(args: string[]): Promise<void> {
   });
   if (result !== "success") return;
 
-  const pluginDir = await prepareClaudePlugin(process.cwd());
+  const pluginDir = await claudePluginDir();
+  await trace(process.cwd(), "launcher", "using packaged claude plugin", {
+    pluginDir,
+  });
+
   await spawnInherited("claude", ["--plugin-dir", pluginDir, ...args], {
     AI_DEV_LOGGER_ENABLED: "1",
     AI_DEV_LOGGER_PROVIDER: "claude",

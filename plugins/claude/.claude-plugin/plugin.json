@@ -1,0 +1,5 @@
+{
+  "name": "ai-dev-logger",
+  "version": "1.0.0",
+  "description": "Capture Claude Code lifecycle events as project-local Markdown."
+}
